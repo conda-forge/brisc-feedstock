@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: brisc
-  version: "0.2.6"
+  version: "0.3.0"
 
 package:
   name: ${{ name|lower }}
@@ -10,10 +10,12 @@ package:
 
 source:
   url: https://pypi.org/packages/source/${{ name[0] }}/${{ name }}/${{ name }}-${{ version }}.tar.gz
-  sha256: 3e1a3bdccb52a1da3f0563ecd6edce9fb18361679f5d8c1fe26c76565fff8db1
+  sha256: b32f49f0f0c9142c84232520d1933c37a528c41e86a24c47ec9ef0b027b62eb0
 
 build:
   number: 0
+  python:
+    version_independent: true
   script:
     interpreter: python
     content: |
@@ -24,6 +26,17 @@ build:
       s, n = re.subn(r"""['"](?:-Werror|/WX)['"][ \t]*,?[ \t]*""", '', p.read_text())
       assert n, 'no -Werror or /WX found in setup.py'
       p.write_text(s)
+      # Add IterTuple::operator[] for libc++ >= 22 (fixed upstream after 0.3.0)
+      c = pathlib.Path('brisc/cysparse.pyx')
+      cs = c.read_text()
+      if 'operator[]' not in cs:
+          anchor = 'return RefTuple<I, T>(*i, *x); }'
+          assert anchor in cs, 'IterTuple::operator* not found in brisc/cysparse.pyx'
+          c.write_text(cs.replace(
+              anchor,
+              anchor + '\n        RefTuple<I, T> operator[](difference_type n) const noexcept {\n'
+              '            return RefTuple<I, T>(i[n], x[n]); }',
+              1))
       subprocess.check_call([os.environ['PYTHON'], '-m', 'pip', 'install', '.',
                              '-vv', '--no-deps', '--no-build-isolation'])
 
@@ -32,11 +45,12 @@ requirements:
     - ${{ compiler('cxx') }}
     - ${{ stdlib('c') }}
   host:
-    - python
+    - python ${{ python_min }}.*
+    - python-abi3
     - pip
-    - setuptools >=61.0
+    - setuptools >=64
     - wheel
-    - cython >=3.0
+    - cython >=3.2.6
     - numpy >=1.17.0
     - scipy >=0.16.0
     - if: osx
@@ -46,10 +60,10 @@ requirements:
     - if: osx and arm64
       then: libblas * *newaccelerate
   run:
-    - python
+    - python >=${{ python_min }}
     - anndata
     - h5py
-    - matplotlib-base >=3.5.0
+    - matplotlib-base >=3.6.0
     - numpy >=1.17.0
     - pandas
     - polars >=1.43.0
@@ -68,6 +82,9 @@ tests:
   - python:
       imports:
         - brisc
+      python_version:
+        - ${{ python_min }}.*
+        - "*"
 
 about:
   homepage: https://github.com/briscverse/brisc
